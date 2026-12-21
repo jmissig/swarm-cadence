@@ -69,22 +69,4 @@ install-config-example:
 
 
 install-skill:
-	@test -f "$(SKILL_DIR)/SKILL.md" || (echo "Missing $(SKILL_DIR)/SKILL.md" && exit 1)
-	@test -f "$(VERSION_FILE)" || (echo "Missing $(VERSION_FILE)" && exit 1)
-	@if [ -z "$(ACCOUNTS)" ]; then \
-		echo 'Usage: make install-skill ACCOUNTS="single-account"'; \
-		echo '   or: make install-skill ACCOUNTS="account1 account2"'; \
-		exit 1; \
-	fi
-	python3 scripts/install_skill.py --validate-accounts "$(ACCOUNTS)"
-	@if [ "$(SKILL_DEST)" -ef "$(SKILL_DIR)" ]; then echo "Refusing to replace the source skill"; exit 1; fi
-	mkdir -p "$(SKILLS_DIR)"
-	rm -rf "$(SKILL_DEST)"
-	cp -R "$(SKILL_DIR)" "$(SKILL_DEST)"
-	python3 scripts/install_skill.py \
-		--source-root "$(CURDIR)" \
-		--dest "$(SKILL_DEST)" \
-		--version-file "$(VERSION_FILE)" \
-		--skill-name "$(SKILL_NAME)" \
-		--accounts "$(ACCOUNTS)"
-	@echo "Installed skill $(SKILL_NAME) for $(SKILL_TARGET) to $(SKILL_DEST)"
+	python3 scripts/install_skill.py --source "$(SKILL_DIR)" --dest "$(SKILL_DEST)"

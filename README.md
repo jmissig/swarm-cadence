@@ -50,20 +50,33 @@ Install the repository's skill for OpenClaw (the default), Codex, or Claude
 Code:
 
 ```bash
-make install-skill ACCOUNTS="single-account"
-make install-skill ACCOUNTS="single-account" SKILL_TARGET=codex
-make install-skill ACCOUNTS="single-account" SKILL_TARGET=claude
+make install-skill
+make install-skill SKILL_TARGET=codex
+make install-skill SKILL_TARGET=claude
 ```
 
-Use `ACCOUNTS="single-account"` when the skill should use the CLI's sole
-configured account without passing `--account`. To require an explicit account,
-supply the configured labels. The [skill](skills/swarm-cadence/SKILL.md)
-lists them once; their order never selects a default. These instructions
-guide the agent, not access control:
+The [skill](skills/swarm-cadence/SKILL.md) is the same for every account.
+`swarm-cadence source status --format json` lists configured labels. When
+there are several, use `--account LABEL` for queries and writes.
 
-```bash
-make install-skill ACCOUNTS="account1 account2"
+To map people to labels, create the optional, gitignored
+`skills/swarm-cadence/context.local.md` before installing. For example:
+
+```markdown
+- Sam → `blue`
+- Lee → `red`
+- For “my visits”, use the verified speaker's account. Ask if unclear.
 ```
+
+Keep credentials and check-ins out. Mappings don't grant access. Maintain
+the file in your checkout and run `make install-skill` to copy it. An
+installed-only file is preserved. If the copies differ, reconcile them
+before reinstalling; the installer won't overwrite either. To change a
+mapping immediately, edit the installed file too.
+
+With no private file, the older `ACCOUNTS="blue red"` and
+`ACCOUNTS="single-account"` options can still seed an installed context.
+They don't configure the CLI or select a default.
 
 The default destinations are:
 

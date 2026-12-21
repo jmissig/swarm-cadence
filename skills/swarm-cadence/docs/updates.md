@@ -1,7 +1,7 @@
 # Refreshes and local annotations
 
 Apply the account rules in SKILL.md. The examples below show subcommands of
-`swarm-cadence`; add the selected account flag in named mode and use
+`swarm-cadence`; use the resolved `--account LABEL` and
 `--format json`. If authorization, account or target is unclear, resolve it
 before writing. Don't repeat a clear request for confirmation.
 

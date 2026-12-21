@@ -1,107 +1,98 @@
-#!/usr/bin/env python3
-"""Install-time customization for the swarm-cadence agent skill."""
-
-from __future__ import annotations
+"""Install portable instructions without rewriting or discarding private context."""
 
 import argparse
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
-import sys
-from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-
-ACCOUNT_MARKER = "<!-- account-context -->"
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-root", required=True, type=Path)
-    parser.add_argument("--dest", required=True, type=Path)
-    parser.add_argument("--version-file", required=True, type=Path)
-    parser.add_argument("--skill-name", required=True)
-    parser.add_argument(
-        "--accounts",
-        required=True,
-        help='Either exactly "single-account" or a whitespace-separated list of configured account labels.',
-    )
-    return parser.parse_args()
+ROOT = Path(__file__).resolve().parents[1]
+CONTEXT = "context.local.md"
+MARKER = ".openclaw-skill-install.json"
 
 
-def normalize_accounts(raw: list[str]) -> tuple[str, list[str]]:
-    if raw == ["single-account"]:
-        return "single-account", []
-    if "single-account" in raw:
-        raise SystemExit('Use either "single-account" or account labels, not both.')
-
-    seen: set[str] = set()
-    accounts: list[str] = []
-    for account in raw:
-        if not ACCOUNT_RE.fullmatch(account):
-            raise SystemExit(
-                f"Invalid account label {account!r}. Use letters, numbers, _, ., or -, "
-                "starting with a letter or number."
-            )
-        if account not in seen:
-            seen.add(account)
-            accounts.append(account)
-
-    if not accounts:
-        raise SystemExit('Missing account mode. Use "single-account" or account labels.')
-    return "named-accounts", accounts
+def seed_context(raw):
+    """Compatibility with make install-skill ACCOUNTS=..."""
+    if raw is None:
+        return None
+    labels = list(dict.fromkeys(raw.split()))
+    if labels == ["single-account"]:
+        return b"Use the sole configured account only when its owner is clear.\n"
+    if not labels or "single-account" in labels or not all(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", label) for label in labels
+    ):
+        raise ValueError("Specify account labels or single-account alone.")
+    return ("Local labels (not a default or permission): "
+            + ", ".join(f"`{label}`" for label in labels) + ".\n").encode()
 
 
-def bind_account_context(text: str, mode: str, accounts: list[str]) -> str:
-    if text.count(ACCOUNT_MARKER) != 1:
-        raise SystemExit("Expected exactly one account-context marker in SKILL.md")
-    if mode == "single-account":
-        context = ("Installed for a single configured account. Omit `--account` by default. "
-                   "If configuration now has multiple accounts, resolve the intended label first.")
-    else:
-        labels = ", ".join(f"`{label}`" for label in accounts)
-        context = (f"Installed for named accounts: {labels}. "
-                   "Pass `--account LABEL` explicitly on every scoped command, even for a single label. "
-                   "Never choose by list order.")
-    return text.replace(ACCOUNT_MARKER, context)
+def check_file(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"Expected a regular file: {path}")
 
 
-def add_install_state(dest: Path, source_root: Path, skill_name: str, version: str, mode: str, accounts: list[str]) -> None:
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source_root, text=True).strip()
-    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=source_root, text=True).strip())
+def install(source, dest):
+    if dest.is_symlink() or dest.resolve() == source.resolve():
+        raise ValueError("Refusing linked or in-place installation.")
+    for folder in [source / "docs", dest / "docs"]:
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise ValueError(f"Expected a directory: {folder}")
+
+    local = source / CONTEXT
+    installed = dest / CONTEXT
+    check_file(local)
+    check_file(installed)
+    context = seed_context(os.environ.get("ACCOUNTS"))
+    if local.exists():
+        if context is not None:
+            raise ValueError(f"Use {CONTEXT} or ACCOUNTS, not both.")
+        context = local.read_bytes()
+        if not context.strip():
+            raise ValueError(f"Empty {local}")
+    if installed.exists() and context is not None and installed.read_bytes() != context:
+        raise ValueError(f"Reconcile differing {CONTEXT} files before reinstalling.")
+
+    # Read and validate the complete package before changing the destination.
+    files = {}
+    for name in ("docs/readonly-sqlite-exploration.md", "docs/updates.md", "SKILL.md"):
+        check_file(source / name)
+        files[name] = (source / name).read_bytes()
+    if context is not None and not installed.exists():
+        files[CONTEXT] = context
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
     state = {
-        "schema": "swarm-cadence.skill-install.v1",
-        "skill": skill_name,
-        "sourceRepo": str(source_root),
-        "sourceCommit": commit,
-        "sourceDirtyAtInstall": dirty,
-        "repoVersion": version,
-        "accountMode": mode,
-        "accounts": accounts,
+        "schema": "swarm-cadence.skill-install.v2",
+        "skill": source.name,
+        "sourceRepo": str(ROOT),
+        "sourceCommit": git("rev-parse", "HEAD"),
+        "sourceDirtyAtInstall": bool(git("status", "--porcelain")),
+        "repoVersion": (ROOT / "VERSION").read_text().strip(),
     }
-    (dest / ".openclaw-skill-install.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
-
-
-def main() -> int:
-    if len(sys.argv) == 3 and sys.argv[1] == "--validate-accounts":
-        normalize_accounts(sys.argv[2].split())
-        return 0
-
-    args = parse_args()
-    mode, accounts = normalize_accounts(args.accounts.split())
-
-    version = args.version_file.read_text().strip()
-    if not version:
-        raise SystemExit(f"Empty version file: {args.version_file}")
-
-    skill = args.dest / "SKILL.md"
-    text = bind_account_context(skill.read_text(), mode, accounts)
-    text = text.rstrip() + f"\n\n<!-- repo-version: {version} -->\n"
-    skill.write_text(text)
-
-    add_install_state(args.dest, args.source_root, args.skill_name, version, mode, accounts)
-    return 0
+    if not state["repoVersion"]:
+        raise ValueError("Empty VERSION")
+    files[MARKER] = (json.dumps(state, indent=2, sort_keys=True) + "\n").encode()
+    for name in files:
+        check_file(dest / name)
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (dest / "docs").mkdir(mode=0o700, exist_ok=True)
+    for name, content in files.items():
+        path = dest / name
+        with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp.write(content)
+        Path(temp.name).replace(path)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--dest", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        install(args.source, args.dest)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None

@@ -33,8 +33,9 @@ struct SourceStatusOptions {
     let format: OutputFormat
     let configPath: String?
 
-    init(parsed: SourceStatusArguments, runtime: CommandRuntime) throws {
-        self.account = try resolveConfiguredAccountIfPresent(parsed.account, configPath: parsed.config, environment: runtime.environment)
+    init(parsed: SourceStatusArguments) throws {
+        // Status inventories configured labels; only evidence operations need a selection.
+        self.account = parsed.account
         self.format = try parseFormat(format: parsed.format, json: parsed.json)
         self.configPath = parsed.config
     }

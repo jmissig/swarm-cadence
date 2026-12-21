@@ -387,8 +387,8 @@ Interactive vs one-shot:
 ## Agent skill
 
 [swarm-cadence](skills/swarm-cadence/SKILL.md) and its bundled docs are the
-portable source. Keep account-specific guidance in the installer, not in
-examples. Check [skill cases](Tests/Skill/cases.md) when changing the CLI,
+portable source. Keep identity mappings only in the optional gitignored
+`context.local.md` beside the skill. Never commit private context or credentials. Check [skill cases](Tests/Skill/cases.md) when changing the CLI,
 skill or packaging. Use synthetic accounts and temporary destinations only.
 
 ## Pattern intelligence guidance

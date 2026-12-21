@@ -18,46 +18,81 @@ class SkillTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
-        self.env = {"PATH": os.environ["PATH"], "HOME": tmp.name,
-                    "SWARM_CADENCE_APP_SUPPORT_DIR": tmp.name}
+        self.home = Path(tmp.name) / 'home'
+        self.home.mkdir()
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.home),
+                    "SWARM_CADENCE_APP_SUPPORT_DIR": str(self.home)}
 
-    def install(self, target, accounts, dry=False):
+        self.source = Path(tmp.name) / "source/swarm-cadence"
+        shutil.copytree(SOURCE, self.source, ignore=shutil.ignore_patterns("context.local.md"))
+
+    def install(self, target="openclaw", accounts=None, dry=False):
         return subprocess.run(
             ["make", *(["-n"] if dry else []), "install-skill",
-             f"SKILL_TARGET={target}", f"ACCOUNTS={accounts}"],
+             f"SKILL_DIR={self.source}", f"SKILL_TARGET={target}",
+             *([] if accounts is None else [f"ACCOUNTS={accounts}"])],
             cwd=ROOT, env=self.env, capture_output=True, text=True)
 
     def test_install(self):
         for target, folder in [("openclaw", ".openclaw"), ("claude", ".claude"),
                                ("codex", ".codex")]:
+            with self.subTest(target=target):
+                dest = self.home / folder / "skills/swarm-cadence"
+                preview = self.install(target, dry=True)
+                self.assertIn(str(dest), preview.stdout)
+                result = self.install(target)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((dest / "context.local.md").exists())
+                state = json.loads((dest / ".openclaw-skill-install.json").read_text())
+                self.assertNotIn("accounts", state)
+                self.assertEqual(state["repoVersion"], (ROOT / "VERSION").read_text().strip())
+                text = (dest / "SKILL.md").read_text()
+                self.assertEqual(text, (SOURCE / "SKILL.md").read_text())
+                self.assertIn("context.local.md", text)
+                for link in re.findall(r'\]\((docs/[^)]+)\)', text):
+                    path, _, anchor = link.partition("#")
+                    content = (dest / path).read_text()
+                    self.assertEqual(content, (SOURCE / path).read_text())
+                    if anchor:
+                        self.assertIn("## " + anchor.replace("-", " "), content.lower())
+
+    def test_context_is_private_and_conflicts_block_updates(self):
+        local = self.source / "context.local.md"
+        dest = self.home / ".openclaw/skills/swarm-cadence"
+        installed = dest / local.name
+        local.write_text("Test speaker maps to blue.\n")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(installed.read_bytes(), local.read_bytes())
+        self.assertEqual(installed.stat().st_mode & 0o077, 0)
+        self.assertEqual(self.install().returncode, 0)
+        installed.write_text("Keep my edit.")
+        (self.source / "SKILL.md").write_text("Next revision")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual((dest / "SKILL.md").read_bytes(), (SOURCE / "SKILL.md").read_bytes())
+        self.assertEqual(installed.read_text(), "Keep my edit.")
+        local.rename(self.home / "saved-context")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(installed.read_text(), "Keep my edit.")
+        self.assertEqual((dest / "SKILL.md").read_text(), "Next revision")
+
+    def test_legacy_options_only_seed_context(self):
+        for accounts, folder, target, expected in [
+            ("single-account", ".claude", "claude", "sole configured"),
+            ("red blue red", ".codex", "codex", "`red`, `blue`"),
+            ("blue", ".openclaw", "openclaw", "`blue`"),
+        ]:
+            result = self.install(target, accounts)
+            self.assertEqual(result.returncode, 0, result.stderr)
             dest = self.home / folder / "skills/swarm-cadence"
-            for arg, labels in [("single-account", []), ("blue", ["blue"]),
-                                ("red blue red", ["red", "blue"])]:
-                with self.subTest(target=target, accounts=arg):
-                    preview = self.install(target, arg, dry=True)
-                    self.assertIn(str(dest), preview.stdout)
-                    result = self.install(target, arg)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    state = json.loads((dest / ".openclaw-skill-install.json").read_text())
-                    self.assertEqual(state["accounts"], labels)
-                    self.assertEqual(state["accountMode"], "named-accounts" if labels else "single-account")
-                    self.assertEqual(state["repoVersion"], (ROOT / "VERSION").read_text().strip())
-                    text = (dest / "SKILL.md").read_text()
-                    self.assertNotIn("<!-- account-context -->", text)
-                    if labels:
-                        self.assertIn(", ".join(f"`{label}`" for label in labels), text)
-                        self.assertIn("explicitly on every scoped command", text)
-                    else:
-                        self.assertIn("Omit `--account`", text)
-                    for label in labels:
-                        self.assertNotIn("--account " + label, text)
-                    for link in re.findall(r'\]\((docs/[^)]+)\)', text):
-                        path, _, anchor = link.partition("#")
-                        content = (dest / path).read_text()
-                        self.assertEqual(content, (SOURCE / path).read_text())
-                        if anchor:
-                            self.assertIn("## " + anchor.replace("-", " "), content.lower())
+            self.assertIn(expected, (dest / "context.local.md").read_text())
+            self.assertEqual((dest / "SKILL.md").read_bytes(), (SOURCE / "SKILL.md").read_bytes())
+
+    def test_linked_context_is_not_followed(self):
+        dest = self.home / ".openclaw/skills/swarm-cadence"
+        dest.mkdir(parents=True)
+        (dest / "context.local.md").symlink_to(self.home / "missing")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertFalse((dest / "SKILL.md").exists())
 
     def test_invalid_inputs_do_not_install(self):
         for args in [("unsupported", "blue"), ("openclaw", "single-account red"),

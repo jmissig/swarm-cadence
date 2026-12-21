@@ -124,7 +124,7 @@ struct SourceStatusCommand: InvocableCommand {
     @OptionGroup var arguments: SourceStatusArguments
 
     mutating func execute(_ runtime: CommandRuntime) throws {
-        let options = try SourceStatusOptions(parsed: arguments, runtime: runtime)
+        let options = try SourceStatusOptions(parsed: arguments)
         let result = try SourceStatus.status(
             account: options.account,
             configPath: options.configPath,

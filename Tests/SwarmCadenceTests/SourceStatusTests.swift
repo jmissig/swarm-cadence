@@ -48,6 +48,37 @@ final class SourceStatusTests: XCTestCase {
         XCTAssertFalse(result.networkPerformed)
     }
 
+    func testStatusListsMultipleLabelsWithoutSelectingAnEvidenceAccount() throws {
+        let root = temporaryDirectory()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appendingPathComponent("config.json")
+        try #"{"accounts":{"red":{"v2":{"access_token":"fixture-only"}},"blue":{}}}"#
+            .write(to: config, atomically: true, encoding: .utf8)
+        let environment = ["SWARM_CADENCE_APP_SUPPORT_DIR": root.path]
+        var output = ""
+        var error = ""
+        func run(_ args: [String]) -> Int {
+            error = ""
+            return SwarmCadenceCommand.run(
+                arguments: args, environment: environment,
+                liveTransport: FailingSourceStatusTransport(),
+                output: { output = $0 }, errorOutput: { error = $0 }
+            )
+        }
+
+        XCTAssertEqual(run(["source", "status", "--format", "json"]), 0)
+        let status = try decodeStatus(output)
+        XCTAssertEqual(status.accounts.map(\.label), ["blue", "red"])
+        XCTAssertFalse(status.networkPerformed)
+        XCTAssertFalse(output.contains("fixture-only"))
+        // Bare ingest prints help. Exercise the actual JSON command path.
+        for args in [["query", "venues"], ["ingest", "--format", "json"]] {
+            XCTAssertNotEqual(run(args), 0)
+            XCTAssertTrue(error.contains("missing required --account"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("accounts").path))
+    }
+
     func testSourceStatusUsesExplicitAccountWithoutLeakingSecrets() throws {
         let home = temporaryDirectory()
         let appSupport = home

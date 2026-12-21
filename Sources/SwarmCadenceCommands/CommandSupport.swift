@@ -35,25 +35,6 @@ func resolveConfiguredAccount(
     throw CLIError("missing required --account <label>.")
 }
 
-func resolveConfiguredAccountIfPresent(
-    _ rawAccount: String?,
-    configPath explicitConfigPath: String?,
-    environment: [String: String]
-) throws -> String? {
-    if let rawAccount {
-        return try AccountLabel.validate(rawAccount)
-    }
-
-    let labels = try configuredAccountLabels(configPath: explicitConfigPath, environment: environment)
-    if labels.count == 1 {
-        return labels[0]
-    }
-    if labels.count > 1 {
-        throw CLIError("missing required --account <label>; configured accounts: \(labels.joined(separator: ", ")).")
-    }
-    return nil
-}
-
 func configuredAccountLabels(configPath explicitConfigPath: String?, environment: [String: String]) throws -> [String] {
     let configPath = explicitConfigPath ?? AppSupportDefaults.configPath(environment: environment)
     guard configPath.lowercased().hasSuffix(".json"),
