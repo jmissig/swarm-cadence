@@ -26,7 +26,7 @@ VERSION_FILE := VERSION
 VERSION_SYNC_FILE := Sources/SwarmCadenceCore/SwarmCadenceVersion.swift
 VERSION := $(shell tr -d '\n' < $(VERSION_FILE))
 
-.PHONY: build release test clean show-defaults install install-skill install-config-example sync-version
+.PHONY: build release test test-skill clean show-defaults install install-skill install-config-example sync-version
 
 sync-version:
 	@test -f "$(VERSION_FILE)" || (echo "Missing $(VERSION_FILE)" && exit 1)
@@ -40,6 +40,9 @@ release: sync-version
 
 test: sync-version
 	$(SWIFT) test
+
+test-skill: build
+	python3 -B Tests/Skill/test_skill.py "$$($(SWIFT) build --show-bin-path)/$(PRODUCT)"
 
 clean:
 	$(SWIFT) package clean
@@ -74,6 +77,7 @@ install-skill:
 		exit 1; \
 	fi
 	python3 scripts/install_skill.py --validate-accounts "$(ACCOUNTS)"
+	@if [ "$(SKILL_DEST)" -ef "$(SKILL_DIR)" ]; then echo "Refusing to replace the source skill"; exit 1; fi
 	mkdir -p "$(SKILLS_DIR)"
 	rm -rf "$(SKILL_DEST)"
 	cp -R "$(SKILL_DIR)" "$(SKILL_DEST)"

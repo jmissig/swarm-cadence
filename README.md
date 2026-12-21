@@ -56,8 +56,10 @@ make install-skill ACCOUNTS="single-account" SKILL_TARGET=claude
 ```
 
 Use `ACCOUNTS="single-account"` when the skill should use the CLI's sole
-configured account without passing `--account`. To bake explicit account
-choices into its examples instead, use the configured labels:
+configured account without passing `--account`. To require an explicit account,
+supply the configured labels. The [skill](skills/swarm-cadence/SKILL.md)
+lists them once; their order never selects a default. These instructions
+guide the agent, not access control:
 
 ```bash
 make install-skill ACCOUNTS="account1 account2"

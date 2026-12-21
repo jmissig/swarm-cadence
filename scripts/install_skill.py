@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install-time customization for the swarm-cadence OpenClaw skill."""
+"""Install-time customization for the swarm-cadence agent skill."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ from pathlib import Path
 
 ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
-CORE_COMMANDS_START = "## Core commands\n\n"
-CORE_COMMANDS_END = "\nUse `swarm-cadence --help` for the current surface."
+ACCOUNT_MARKER = "<!-- account-context -->"
 
 
 def parse_args() -> argparse.Namespace:
@@ -53,84 +52,18 @@ def normalize_accounts(raw: list[str]) -> tuple[str, list[str]]:
     return "named-accounts", accounts
 
 
-def command_lines_for_account(account: str | None) -> list[str]:
-    account_flag = "" if account is None else f" --account {account}"
-    return [
-        f"swarm-cadence source status{account_flag} --format json",
-        f"swarm-cadence auth status{account_flag} --format json",
-        f"swarm-cadence db stats{account_flag} --format json",
-        f"swarm-cadence query categories{account_flag} --format json",
-        f"swarm-cadence query venues{account_flag} --format json",
-        f"swarm-cadence query visits{account_flag} --venue-id <venue-id> --format json",
-        f"swarm-cadence query cadence{account_flag} --venue-id <venue-id> --from 2024-01-01 --format json",
-        f"swarm-cadence query compare{account_flag} --baseline-from 2024-01-01 --recent-from 2026-01-01 --format json",
-        f"swarm-cadence query lapses{account_flag} --baseline-from 2024-01-01 --recent-from 2026-01-01 --format json",
-    ]
-
-
-def build_core_commands(mode: str, accounts: list[str]) -> str:
+def bind_account_context(text: str, mode: str, accounts: list[str]) -> str:
+    if text.count(ACCOUNT_MARKER) != 1:
+        raise SystemExit("Expected exactly one account-context marker in SKILL.md")
     if mode == "single-account":
-        return (
-            "## Core commands\n\n"
-            "This skill was installed for a single configured account. Do not pass `--account` in normal examples unless the human explicitly asks to override the account.\n\n"
-            "```bash\n"
-            + "\n".join(command_lines_for_account(None))
-            + "\n```"
-        )
-
-    parts = [
-        "## Core commands\n\n"
-        "This skill was installed with explicit configured account labels. Pick the relevant account first; do not invent labels or use `default` unless the human explicitly says that is the configured label.\n"
-        f"Configured accounts: {', '.join(f'`{account}`' for account in accounts)}.\n"
-    ]
-    for account in accounts:
-        parts.append(f"\nFor account `{account}`:\n\n```bash\n")
-        parts.append("\n".join(command_lines_for_account(account)))
-        parts.append("\n```")
-    return "".join(parts)
-
-
-def replace_core_commands(text: str, replacement: str) -> str:
-    start = text.index(CORE_COMMANDS_START)
-    end = text.index(CORE_COMMANDS_END, start)
-    return text[:start] + replacement + text[end:]
-
-
-def rewrite_general_examples(text: str, mode: str, accounts: list[str]) -> str:
-    first = accounts[0] if accounts else None
-    if mode == "single-account":
-        text = text.replace(
-            "- Keep `--account` explicit (`default`, `partner`, or a configured label). Do not silently blend accounts.",
-            "- This skill was installed in `single-account` mode. Omit `--account` by default; only pass it if the human explicitly asks to override the configured account.",
-        )
-        text = text.replace(
-            "- When account scope is unclear or multiple people are possible, run `swarm-cadence source status --format json` first, then use an explicit `--account`.",
-            "- When account scope is unclear, run `swarm-cadence source status --format json` first. If multiple accounts appear, ask which account to use rather than guessing.",
-        )
-        text = re.sub(r"\s--account\s+default\b", "", text)
-        text = re.sub(r"\s--account\s+<account>\b", "", text)
+        context = ("Installed for a single configured account. Omit `--account` by default. "
+                   "If configuration now has multiple accounts, resolve the intended label first.")
     else:
-        text = text.replace(
-            "- Keep `--account` explicit (`default`, `partner`, or a configured label). Do not silently blend accounts.",
-            f"- Keep `--account` explicit with one of the installed account labels: {', '.join(f'`{account}`' for account in accounts)}. Do not silently blend accounts.",
-        )
-        text = text.replace(
-            "- When account scope is unclear or multiple people are possible, run `swarm-cadence source status --format json` first, then use an explicit `--account`.",
-            f"- When account scope is unclear, ask which installed account to use ({', '.join(f'`{account}`' for account in accounts)}) or run source status for the candidate account before interpreting.",
-        )
-        text = text.replace("--account default", f"--account {first}")
-        text = text.replace("--account <account>", f"--account {first}")
-    return text
-
-
-def install_docs(dest: Path, source_root: Path) -> None:
-    docs_dest = dest / "docs"
-    docs_dest.mkdir(exist_ok=True)
-    for name in ["readonly-sqlite-exploration.md"]:
-        source = source_root / "docs" / name
-        if not source.exists():
-            raise SystemExit(f"Missing installable skill doc: {source}")
-        (docs_dest / name).write_text(source.read_text())
+        labels = ", ".join(f"`{label}`" for label in accounts)
+        context = (f"Installed for named accounts: {labels}. "
+                   "Pass `--account LABEL` explicitly on every scoped command, even for a single label. "
+                   "Never choose by list order.")
+    return text.replace(ACCOUNT_MARKER, context)
 
 
 def add_install_state(dest: Path, source_root: Path, skill_name: str, version: str, mode: str, accounts: list[str]) -> None:
@@ -162,13 +95,9 @@ def main() -> int:
         raise SystemExit(f"Empty version file: {args.version_file}")
 
     skill = args.dest / "SKILL.md"
-    text = skill.read_text()
-    text = replace_core_commands(text, build_core_commands(mode, accounts))
-    text = rewrite_general_examples(text, mode, accounts)
-    text = re.sub(r"\n<!-- repo-version: .*? -->\n?", "\n", text)
+    text = bind_account_context(skill.read_text(), mode, accounts)
     text = text.rstrip() + f"\n\n<!-- repo-version: {version} -->\n"
     skill.write_text(text)
-    install_docs(args.dest, args.source_root)
 
     add_install_state(args.dest, args.source_root, args.skill_name, version, mode, accounts)
     return 0

@@ -384,6 +384,13 @@ Interactive vs one-shot:
 - Avoid narrating conclusions. Return evidence and let the caller interpret it.
 - For any experimental evidence envelope or source/derived output, include drill-down descriptors that reproduce the supporting query.
 
+## Agent skill
+
+[swarm-cadence](skills/swarm-cadence/SKILL.md) and its bundled docs are the
+portable source. Keep account-specific guidance in the installer, not in
+examples. Check [skill cases](Tests/Skill/cases.md) when changing the CLI,
+skill or packaging. Use synthetic accounts and temporary destinations only.
+
 ## Pattern intelligence guidance
 
 `swarm-cadence` is the most direct testbed for the pattern-intelligence research because the acceptance test is concrete:
